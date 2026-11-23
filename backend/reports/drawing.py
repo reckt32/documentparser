@@ -7,7 +7,7 @@ from reportlab.lib import colors
 from backend.reports.helpers import _fmt_rs, _num
 
 
-def draw_saving_card(canvas, x, y, w, h, amount):
+def draw_saving_card(canvas, x, y, w, h, amount, subtext="by switching to the New Tax Regime"):
     canvas.saveState()
     # Background
     canvas.setFillColor(colors.HexColor("#F9F7F2"))
@@ -29,7 +29,7 @@ def draw_saving_card(canvas, x, y, w, h, amount):
     # Subtext
     canvas.setFillColor(colors.HexColor("#64748B"))
     canvas.setFont("Helvetica", 8)
-    canvas.drawCentredString(x + w/2, y + 20, "by switching to the New Tax Regime")
+    canvas.drawCentredString(x + w/2, y + 20, subtext)
     
     canvas.restoreState()
 
