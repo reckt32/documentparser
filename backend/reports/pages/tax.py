@@ -4,7 +4,7 @@ from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
-from backend.analysis.llm_sections import compute_regime_comparison
+from backend.analysis.llm_sections import compute_regime_comparison, normalize_tax_regime
 from backend.reports.flowables import SavingCardFlowable, TagFlowable
 from backend.reports.helpers import _as_dict, _as_list, _fmt_rs, _num
 from backend.reports.theme import _report_styles
@@ -12,29 +12,8 @@ from backend.reports.theme import _report_styles
 
 def build_page_tax(client_facts, allocation_output):
     styles = _report_styles()
-    itr = client_facts.get("itr") or {}
-    gross = _num(itr.get("gross_total_income") or (client_facts.get("income") or {}).get("annualIncome"), 0)
-    deductions = _as_list(itr.get("deductions_claimed"))
-    claimed = {"80C": 0, "80D": 0, "80CCD_1B": 0, "other": 0}
-    for d in deductions:
-        d = _as_dict(d)
-        sec = str(d.get("section") or "").upper().replace(" ", "")
-        amt = _num(d.get("amount"), 0)
-        if sec.startswith("80CCD") or "NPS" in sec:
-            claimed["80CCD_1B"] += amt
-        elif sec.startswith("80DD") or sec.startswith("80DDB"):
-            claimed["other"] += amt
-        elif sec.startswith("80D"):
-            claimed["80D"] += amt
-        elif sec.startswith("80C"):
-            claimed["80C"] += amt
-        else:  # 24(b) home-loan interest, 80DD, 80E, 80G ... (old regime only)
-            claimed["other"] += amt
-
-    current = compute_regime_comparison(gross, claimed["80C"], claimed["80D"], claimed["80CCD_1B"], other_deductions=claimed["other"])
-    optimized = compute_regime_comparison(gross, 150000, 75000, 50000, other_deductions=claimed["other"])
-    selected = str(itr.get("tax_regime") or (client_facts.get("tax") or {}).get("tax_regime") or "").lower()
-    verdict = regime_verdict(selected, current, optimized)
+    t = tax_regime_verdict(client_facts)
+    current, optimized, verdict = t["current"], t["optimized"], t["verdict"]
     def _tax_cell(val, better):
         col = "#27AE60" if better else "#C0392B"
         return Paragraph(f"<b><font color='{col}'>{_fmt_rs(val, False)}</font></b>", styles["table"])
@@ -68,7 +47,8 @@ def build_page_tax(client_facts, allocation_output):
         ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
     ]))
     
-    saving_card = SavingCardFlowable(verdict["saving"], width=225, height=120, subtext=verdict["card_note"])
+    saving_card = SavingCardFlowable(verdict["saving"], width=225, height=120, subtext=verdict["card_note"],
+                                     label=verdict["card_label"])
     
     top_split = Table([[comp_table, Spacer(1, 1), saving_card]], colWidths=[320, 20, 225])
     top_split.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
@@ -112,13 +92,41 @@ def build_page_tax(client_facts, allocation_output):
         Paragraph("TAX ANALYSIS", ParagraphStyle("ta", parent=styles["label"], textColor=colors.HexColor("#A8813C"), spaceAfter=2)),
         Paragraph("Regime Comparison & Structured Actions", ParagraphStyle("mk_tax_title", parent=styles["h2"], fontName="Times-Bold", fontSize=26, leading=30)),
         Spacer(1, 24),
-        Paragraph("OLD VS NEW REGIME", ParagraphStyle("ovn", parent=styles["label"], textColor=colors.HexColor("#64748B"), fontSize=8)),
+        Paragraph("OLD VS NEW REGIME" + (f" — YOU ARE ON THE {t['selected'].upper()} REGIME" if t["selected"] else ""),
+                  ParagraphStyle("ovn", parent=styles["label"], textColor=colors.HexColor("#64748B"), fontSize=8)),
         Spacer(1, 8),
         top_split,
         Spacer(1, 32),
         Paragraph("KEY ACTIONS — WHAT, WHY & HOW", ParagraphStyle("ka", parent=styles["label"], textColor=colors.HexColor("#A8813C"), spaceAfter=8)),
         actions_table
     ]
+
+
+def tax_regime_verdict(client_facts):
+    """Old-vs-New comparison + recommendation for the client's selected regime.
+    Shared by the tax page, action-plan roadmap and review schedule."""
+    itr = client_facts.get("itr") or {}
+    gross = _num(itr.get("gross_total_income") or (client_facts.get("income") or {}).get("annualIncome"), 0)
+    claimed = {"80C": 0, "80D": 0, "80CCD_1B": 0, "other": 0}
+    for d in _as_list(itr.get("deductions_claimed")):
+        d = _as_dict(d)
+        sec = str(d.get("section") or "").upper().replace(" ", "")
+        amt = _num(d.get("amount"), 0)
+        if sec.startswith("80CCD") or "NPS" in sec:
+            claimed["80CCD_1B"] += amt
+        elif sec.startswith("80DD"):
+            claimed["other"] += amt
+        elif sec.startswith("80D"):
+            claimed["80D"] += amt
+        elif sec.startswith("80C"):
+            claimed["80C"] += amt
+        else:  # 24(b) home-loan interest, 80DD, 80E, 80G ... (old regime only)
+            claimed["other"] += amt
+    current = compute_regime_comparison(gross, claimed["80C"], claimed["80D"], claimed["80CCD_1B"], other_deductions=claimed["other"])
+    optimized = compute_regime_comparison(gross, 150000, 75000, 50000, other_deductions=claimed["other"])
+    selected = normalize_tax_regime((client_facts.get("tax") or {}).get("tax_regime") or itr.get("tax_regime"))
+    return {"selected": selected, "current": current, "optimized": optimized,
+            "verdict": regime_verdict(selected, current, optimized)}
 
 
 def regime_verdict(selected, current, optimized):
@@ -134,32 +142,47 @@ def regime_verdict(selected, current, optimized):
     old_now = _num(current["old_regime"]["tax_liability"], 0)
     old_max = _num(optimized["old_regime"]["tax_liability"], 0)
     new_tax = _num(current["new_regime"]["tax_liability"], 0)
-    on = selected if selected in ("old", "new") else None
+    on = normalize_tax_regime(selected)
+
+    def out(regime, switch, saving, label, note, action, timeline):
+        return {"regime": regime, "switch": switch, "saving": saving, "card_label": label,
+                "card_note": note, "action": action, "timeline": timeline}
 
     if current["better_regime"] == "old":
         if on == "old":
             extra = old_now - old_max
             how = (f"Maxing 80C/80D/NPS could cut a further {_fmt_rs(extra, False)}/year" if extra > 0
                    else "Keep claiming your current deductions")
-            return {"regime": "old", "saving": cur_save, "card_note": "by staying on the Old Tax Regime",
-                    "action": ("Stay on Old Regime", f"Saves {_fmt_rs(cur_save, False)}/year vs New Regime", how)}
-        return {"regime": "old", "saving": cur_save, "card_note": "by switching to the Old Tax Regime",
-                "action": ("Switch to Old Regime", f"Your deductions save {_fmt_rs(cur_save, False)}/year vs New Regime",
-                           "Opt for Old Regime while filing ITR; inform employer for TDS")}
+            return out("old", False, cur_save, "SAVING VS NEW REGIME", "Stay on the Old Tax Regime",
+                       ("Stay on Old Regime", f"Saves {_fmt_rs(cur_save, False)}/year vs New Regime", how),
+                       "Stay on Old Regime")
+        return out("old", True, cur_save, "POTENTIAL ANNUAL SAVING", "by switching to the Old Tax Regime",
+                   ("Switch to Old Regime", f"Your current deductions save {_fmt_rs(cur_save, False)}/year vs New Regime",
+                    "Opt for Old Regime while filing ITR; inform employer for TDS"),
+                   "Switch to Old Regime")
 
-    # New regime wins on today's deductions.
+    # New regime is cheaper on the deductions claimed today.
     if optimized["better_regime"] == "old" and opt_save > 0:
-        how = f"Old Regime would save {_fmt_rs(opt_save, False)}/year if you max out 80C (Rs. 1.5L), 80D and NPS (80CCD-1B)"
+        how = f"Max out 80C (Rs. 1.5L), 80D and NPS 80CCD(1B), then file under Old Regime"
         if on == "old":
-            return {"regime": "new", "saving": cur_save, "card_note": "by switching to the New Tax Regime",
-                    "action": ("Switch to New Regime, or max deductions", f"Saves {_fmt_rs(cur_save, False)}/year on current deductions", how)}
-        return {"regime": "new", "saving": opt_save, "card_note": "by maxing deductions under the Old Regime",
-                "action": ("Review Old Regime with full deductions", f"New Regime is cheaper today ({_fmt_rs(new_tax, False)} tax)", how)}
+            return out("new", True, cur_save, "POTENTIAL ANNUAL SAVING", "by switching to the New Tax Regime",
+                       ("Switch to New Regime", f"Saves {_fmt_rs(cur_save, False)}/year on your current deductions",
+                        f"Or stay on Old and max out deductions to save {_fmt_rs(opt_save, False)}/year vs New"),
+                       "Switch to New (or max Old deductions)")
+        return out("new", False, opt_save, "POSSIBLE SAVING IN OLD REGIME", "only if you max out 80C, 80D & NPS",
+                   ("Stay on New unless you max deductions",
+                    f"New Regime is cheaper today; Old would save {_fmt_rs(opt_save, False)}/year with full deductions", how),
+                   "Stay on New, or max deductions + Old")
 
     if on == "old":
-        return {"regime": "new", "saving": cur_save, "card_note": "by switching to the New Tax Regime",
-                "action": ("Switch to New Regime", f"Saves {_fmt_rs(cur_save, False)}/year vs Old Regime",
-                           "Even with maximum deductions Old Regime costs more; inform employer before April")}
-    return {"regime": "new", "saving": 0, "card_note": "New Regime is already your best option",
-            "action": ("Stick with New Regime", "Lowest tax even if you max out every Old Regime deduction",
-                       f"Old Regime with full deductions would cost {_fmt_rs(old_max - new_tax, False)}/year more")}
+        return out("new", True, cur_save, "POTENTIAL ANNUAL SAVING", "by switching to the New Tax Regime",
+                   ("Switch to New Regime", f"Saves {_fmt_rs(cur_save, False)}/year vs Old Regime",
+                    "Even with maximum deductions Old Regime costs more; inform employer before April"),
+                   "Switch to New Regime")
+    stick = "Stick with New Regime" if on == "new" else "Choose New Regime"
+    return out("new", on != "new", 0 if on == "new" else cur_save,
+               "SAVING FROM SWITCHING" if on == "new" else "POTENTIAL ANNUAL SAVING",
+               "No switch needed: stick with the New Regime" if on == "new" else "by choosing the New Tax Regime",
+               (stick, "Lowest tax even if you max out every Old Regime deduction",
+                f"Old Regime with full deductions would cost {_fmt_rs(old_max - new_tax, False)}/year more"),
+               stick)

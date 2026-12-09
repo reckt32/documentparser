@@ -5,6 +5,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
 from backend.reports.helpers import _as_dict
+from backend.reports.pages.tax import tax_regime_verdict
 from backend.reports.theme import _report_styles
 
 
@@ -59,7 +60,7 @@ def build_page_review(client_facts, allocation_output):
     immediate_text = " + ".join(immediate_items) if immediate_items else "Goal-wise SIP setup from surplus"
     schedule_rows = [
         ("IMMEDIATE", immediate_text, "#C0392B"),
-        ("30 DAYS", "Portfolio rebalancing + Tax regime switch + SIP setup", "#A8813C"),
+        ("30 DAYS", "Portfolio rebalancing + " + ("Tax regime switch" if tax_regime_verdict(client_facts)["verdict"]["switch"] else "Tax deductions review") + " + SIP setup", "#A8813C"),
         ("90 DAYS", "Full progress review + recalculate Health Score", "#A8813C"),
         ("QUARTERLY", "Score review + SIP check + rebalance if equity drifts >5%", "#27AE60"),
         ("ANNUALLY", "Comprehensive plan update with advisor", "#64748B"),

@@ -163,14 +163,16 @@ class CoverageFlowable(Flowable):
 
 
 class SavingCardFlowable(Flowable):
-    def __init__(self, amount, width=220, height=140, subtext="by switching to the New Tax Regime"):
+    def __init__(self, amount, width=220, height=140, subtext="by switching to the New Tax Regime",
+                 label="POTENTIAL ANNUAL SAVING"):
         super().__init__()
         self.amount = amount
         self.subtext = subtext
+        self.label = label
         self.width = width
         self.height = height
     def wrap(self, aw, ah): return self.width, self.height
-    def draw(self): draw_saving_card(self.canv, 0, 0, self.width, self.height, self.amount, self.subtext)
+    def draw(self): draw_saving_card(self.canv, 0, 0, self.width, self.height, self.amount, self.subtext, self.label)
 
 
 class InsightFlowable(Flowable):

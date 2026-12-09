@@ -1858,6 +1858,16 @@ def detect_tax_regime(deductions_claimed: List[Dict[str, Any]], total_deductions
     return "regime_unclear"
 
 
+def normalize_tax_regime(value) -> Optional[str]:
+    """'new' / 'New Regime' / 'new_regime' -> 'new'; same for old; anything else -> None."""
+    v = str(value or "").strip().lower()
+    if "new" in v:
+        return "new"
+    if "old" in v:
+        return "old"
+    return None
+
+
 def compute_regime_comparison(
     gross_income: float,
     deductions_80c: float = 0,

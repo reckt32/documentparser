@@ -4,7 +4,7 @@ from datetime import datetime
 
 from backend.analysis.client_facts import _build_client_facts
 from backend.analysis.health_score import compute_financial_health_score
-from backend.analysis.llm_sections import compute_regime_comparison
+from backend.analysis.llm_sections import compute_regime_comparison, normalize_tax_regime
 from backend.assumptions import recommended_health_cover
 from backend.utils import inr, _safe_float
 
@@ -436,7 +436,7 @@ def _build_dashboard_action_items(analysis: dict, client_facts: dict = None, all
     gross = _safe_float(facts_income.get("annualIncome"), 0)
     if gross > 0:
         tax_info = facts.get("tax") or {}
-        regime = tax_info.get("tax_regime", "old").lower()
+        regime = normalize_tax_regime(tax_info.get("tax_regime")) or "old"
         d_80c = _safe_float(tax_info.get("deductions_80c"), 0)
         d_80d = _safe_float(tax_info.get("deductions_80d"), 0)
         d_24c = _safe_float(tax_info.get("deductions_24c"), 0)

@@ -5,6 +5,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
 from backend.reports.helpers import _as_dict, _as_list, _display_monthly_surplus, _fmt_rs, _num
+from backend.reports.pages.tax import tax_regime_verdict
 from backend.reports.theme import _report_styles
 
 
@@ -165,7 +166,7 @@ def build_page_action_plan(client_facts, allocation_output):
     ]
     
     col2 = [
-        _timeline_item("WEEK 4", "Tax", ["Switch to New Regime", "Maximise employer NPS"]),
+        _timeline_item("WEEK 4", "Tax", [tax_regime_verdict(client_facts)["verdict"]["timeline"], "Maximise employer NPS"]),
         Spacer(1, 8),
         _timeline_item("DAY 90", "Full Review", ["Review all actions", "Recalculate Health Score"]),
         Spacer(1, 8),
